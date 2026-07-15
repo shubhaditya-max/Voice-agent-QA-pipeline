@@ -1,10 +1,22 @@
-# 1. Create a new repo on github.com (via the web UI) — name it e.g. voice-agent-qa-pipeline
-#    Make it Public. Don't initialize with a README (you already have one).
+# Voice Agent QA & Coaching Pipeline
 
-# 2. In your local folder with workflow.json and README.md:
-git init
-git add README.md workflow.json
-git commit -m "Voice agent QA pipeline: confidence-gated classification, coaching, compliance auto-fail"
-git branch -M main
-git remote add origin https://github.com/<your-username>/voice-agent-qa-pipeline.git
-git push -u origin main
+An n8n pipeline that evaluates contact-centre calls automatically — classification, coaching, and compliance — with confidence gating and auto-fail logic instead of blind LLM trust.
+
+## Problem
+Manual QA on contact-centre calls doesn't scale: a human reviewer can sample maybe 1–2% of calls, so most agent behavior — including compliance breaches like PII exposure — goes unreviewed until a customer complains or an audit catches it after the fact.
+
+## Bet
+If call transcripts are run through a gated LLM evaluation pipeline instead of a single unguarded classification pass, the system will produce a **usable, trustworthy signal on 100% of calls** — flagging real compliance risk and coaching needs — without drowning the team in false positives from low-confidence guesses.
+
+## Success Criteria
+- Every call gets classified, scored across 6 coaching dimensions, and compliance-checked — with zero manual triage.
+- Low-confidence classifications (< 0.7) are routed to a rejection queue instead of silently passed through as ground truth.
+- Any call with PII exposure or a HIGH-severity compliance flag is auto-failed and Slack-alerted immediately — no dependency on a human noticing.
+
+## Evaluation
+- **Confidence Gate:** classifier output below 0.7 confidence, or tagged `UNTAGGED`, is rejected and routed for manual review rather than scored — this is the threshold that kills a bad classification before it becomes a bad decision.
+- **Auto-fail rule:** `auto_fail = true` only if `pii_exposed = true` OR a HIGH-severity flag exists — a hard rule, not a model's discretion, because compliance can't be probabilistic.
+- **Structured output enforcement:** every prompt forces strict JSON typing (floats as floats, booleans as booleans) because silent type-coercion bugs are a common way "working" pipelines quietly break downstream automations.
+- Threshold that kills the bet: if confidence-gate rejections exceed ~15–20% of volume in practice, the classifier prompt itself needs rework rather than just tightening the gate.
+
+## Architecture
