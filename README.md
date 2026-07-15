@@ -20,3 +20,17 @@ If call transcripts are run through a gated LLM evaluation pipeline instead of a
 - Threshold that kills the bet: if confidence-gate rejections exceed ~15–20% of volume in practice, the classifier prompt itself needs rework rather than just tightening the gate.
 
 ## Architecture
+Webhook (call transcript)
+→ Normalize Input
+→ Call Classifier (Gemini 2.5 Flash)
+→ Confidence Gate ──(low confidence)──→ Rejection Handler
+│ (passes gate)
+├─→ QA Evaluator (6-dimension coaching score)
+└─→ Compliance Checker (auto-fail logic)
+→ Normalize Output → Outcome Router
+├─→ Slack Alert: Auto-Fail
+├─→ Slack Alert: Coaching Needed
+└─→ Log to Google Sheets
+
+## Status
+Built and tested against sample transcripts in n8n. Not deployed against live call-centre traffic — this is a working design I can walk through end to end, not a production system with real call volume behind it yet.
