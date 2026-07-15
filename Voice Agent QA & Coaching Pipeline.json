@@ -1,0 +1,708 @@
+{
+  "name": "Voice Agent QA & Coaching Pipeline",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -2400,
+        160
+      ],
+      "id": "4d67cfa2-da02-40c8-9aff-d075da855031",
+      "name": "Start"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voice-qa-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -2400,
+        320
+      ],
+      "id": "278d6187-3576-4464-8703-31a9a2c8bff1",
+      "name": "Ingest Call Transcript (Webhook)",
+      "webhookId": "51e46b57-7d02-48f3-9975-27c07b49daf4"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "call_id",
+              "value": "={{ $json.body?.call_id ?? 'DEMO-CALL-001' }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "agent_id",
+              "value": "={{ $json.body?.agent_id ?? 'AGENT-42' }}",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "transcript",
+              "value": "={{ $json.body?.transcript ?? 'Agent: Thank you for calling. How can I help you today?\\nCustomer: I have been waiting 3 weeks for my refund and nobody is helping me.\\nAgent: I understand. Let me look into that for you. Can I get your order number?\\nCustomer: It is 88421. This is really frustrating.\\nAgent: I can see the order. There was a processing delay. I will escalate this to our billing team right now and you should receive the refund within 2 business days.\\nCustomer: Finally, thank you.\\nAgent: Is there anything else I can help you with today?\\nCustomer: No that is all.\\nAgent: Have a great day.' }}",
+              "type": "string"
+            },
+            {
+              "id": "a4",
+              "name": "call_duration_seconds",
+              "value": "={{ $json.body?.call_duration_seconds ?? 187 }}",
+              "type": "number"
+            },
+            {
+              "id": "a5",
+              "name": "queue_name",
+              "value": "={{ $json.body?.queue_name ?? 'billing-support' }}",
+              "type": "string"
+            },
+            {
+              "id": "a6",
+              "name": "processed_at",
+              "value": "={{ $now }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -2080,
+        240
+      ],
+      "id": "338d2703-5ade-481b-9165-25383ff539f5",
+      "name": "Normalize Input"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-2.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an expert contact center QA analyst. Evaluate the following call transcript and classify it.\n\nCRITICAL: confidence_score MUST be a JSON number (float) between 0.0 and 1.0. Write 0.95 not \"0.95\". Never write 1 or \"1\" — write 1.0.\n\nClassify the call into ONE of these categories:\n\"COMPLAINT\" — Customer expressing frustration, dissatisfaction, or escalation risk\n\"ENQUIRY\" — Customer asking for information or status update\n\"TECHNICAL\" — Customer reporting a technical issue or bug\n\"BILLING\" — Customer with payment, refund, or invoice issue\n\"UNTAGGED\" — Does not fit any category above\n\nYou must output ONLY this JSON structure:\n{\n  \"call_type\": \"The exact category name\",\n  \"confidence_score\": 0.95,\n  \"sentiment\": \"POSITIVE\" or \"NEUTRAL\" or \"NEGATIVE\",\n  \"escalation_risk\": true or false,\n  \"reasoning\": \"One sentence explaining your classification.\"\n}\n\nHere is the transcript:\n{{ $json.transcript }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -1760,
+        240
+      ],
+      "id": "b273cf5d-4502-44ff-b266-4d8344c95da5",
+      "name": "Call Classifier"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ parseFloat(JSON.parse($json.content.parts[0].text).confidence_score) }}",
+              "rightValue": 0.7,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "c2",
+              "leftValue": "={{ JSON.parse($json.content.parts[0].text).call_type }}",
+              "rightValue": "UNTAGGED",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1440,
+        240
+      ],
+      "id": "b15e2371-b847-4392-8708-00ffcb484a43",
+      "name": "Confidence Gate"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-2.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a senior contact center QA coach. Evaluate the following call transcript across 6 dimensions and generate a structured coaching report.\n\nCRITICAL SCORING RULES:\n- Score each dimension 1-10 as a JSON integer, NOT a string.\n- requires_coaching must be true if ANY dimension scores below 7.\n- Be specific — quote exact lines from the transcript as evidence.\n\nYou must output ONLY this JSON structure:\n{\n  \"document_type\": \"QA_EVALUATION\",\n  \"scores\": {\n    \"empathy\": 0,\n    \"resolution\": 0,\n    \"compliance\": 0,\n    \"communication_clarity\": 0,\n    \"first_call_resolution\": 0,\n    \"professionalism\": 0\n  },\n  \"overall_score\": 0.0,\n  \"requires_coaching\": true,\n  \"coaching_flags\": [\n    {\n      \"dimension\": \"dimension name\",\n      \"score\": 0,\n      \"evidence\": \"Exact quote from transcript that caused this score\",\n      \"coaching_note\": \"Specific, actionable improvement instruction for the agent\"\n    }\n  ],\n  \"strengths\": [\"One specific thing the agent did well with evidence\"],\n  \"call_summary\": \"Two sentence plain-English summary of what happened on this call.\"\n}\n\nSCORING GUIDE:\n- empathy: Did the agent acknowledge the customer emotion before solving?\n- resolution: Was the issue actually resolved or clearly escalated with a timeline?\n- compliance: Did the agent follow required process steps (verification, correct escalation path)?\n- communication_clarity: Was the agent clear, concise, and free of jargon?\n- first_call_resolution: Was the issue resolved without needing a callback or transfer?\n- professionalism: Was tone appropriate throughout, especially under customer frustration?\n\noverall_score = average of all 6 scores, rounded to 1 decimal.\ncoaching_flags should only include dimensions scoring below 8.\n\nHere is the transcript:\n{{ $('Normalize Input').first().json.transcript }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -1088,
+        80
+      ],
+      "id": "9175723b-eb0e-4872-9a30-eef516582cc7",
+      "name": "QA Evaluator"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-2.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a contact center compliance specialist. Review this call transcript for compliance and risk issues.\n\nCRITICAL: All boolean values must be JSON booleans (true/false), not strings. All scores must be JSON integers.\n\nYou must output ONLY this JSON structure:\n{\n  \"document_type\": \"COMPLIANCE_CHECK\",\n  \"verification_completed\": true or false,\n  \"pii_exposed\": true or false,\n  \"script_adherence_score\": 0,\n  \"prohibited_phrases_detected\": [\"list any detected phrases that violate policy, empty array if none\"],\n  \"dead_air_risk\": true or false,\n  \"escalation_handled_correctly\": true or false,\n  \"compliance_score\": 0,\n  \"compliance_flags\": [\n    {\n      \"flag_type\": \"type of issue\",\n      \"severity\": \"LOW\" or \"MEDIUM\" or \"HIGH\",\n      \"evidence\": \"exact quote or observation\",\n      \"required_action\": \"what must be done\"\n    }\n  ],\n  \"auto_fail\": true or false\n}\n\nSCORING GUIDE:\n- verification_completed: Did agent verify customer identity before accessing account?\n- pii_exposed: Did agent read out sensitive data (full card numbers, SSN etc.) aloud?\n- script_adherence_score: 1-10, how closely did agent follow required script structure?\n- dead_air_risk: Were there long unexplained silences that risked customer drop-off?\n- escalation_handled_correctly: If escalated, was proper process followed?\n- compliance_score: Overall 1-10 compliance rating.\n- auto_fail: Set to true ONLY IF pii_exposed is true OR a HIGH severity flag exists.\n\nHere is the transcript:\n{{ $('Normalize Input').first().json.transcript }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -1088,
+        320
+      ],
+      "id": "9fd5a7e0-f8c6-49eb-9be5-fc443d5d9163",
+      "name": "Compliance Checker"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "o1",
+              "name": "metadata.call_id",
+              "value": "={{ $('Normalize Input').first().json.call_id }}",
+              "type": "string"
+            },
+            {
+              "id": "o2",
+              "name": "metadata.agent_id",
+              "value": "={{ $('Normalize Input').first().json.agent_id }}",
+              "type": "string"
+            },
+            {
+              "id": "o3",
+              "name": "metadata.queue",
+              "value": "={{ $('Normalize Input').first().json.queue_name }}",
+              "type": "string"
+            },
+            {
+              "id": "o4",
+              "name": "metadata.processed_at",
+              "value": "={{ $('Normalize Input').first().json.processed_at }}",
+              "type": "string"
+            },
+            {
+              "id": "o5",
+              "name": "classification.call_type",
+              "value": "={{ JSON.parse($('Call Classifier').first().json.content.parts[0].text).call_type }}",
+              "type": "string"
+            },
+            {
+              "id": "o6",
+              "name": "classification.sentiment",
+              "value": "={{ JSON.parse($('Call Classifier').first().json.content.parts[0].text).sentiment }}",
+              "type": "string"
+            },
+            {
+              "id": "o7",
+              "name": "classification.escalation_risk",
+              "value": "={{ JSON.parse($('Call Classifier').first().json.content.parts[0].text).escalation_risk }}",
+              "type": "boolean"
+            },
+            {
+              "id": "o8",
+              "name": "qa_evaluation.overall_score",
+              "value": "={{ JSON.parse($('QA Evaluator').first().json.content.parts[0].text).overall_score }}",
+              "type": "number"
+            },
+            {
+              "id": "o9",
+              "name": "qa_evaluation.requires_coaching",
+              "value": "={{ JSON.parse($('QA Evaluator').first().json.content.parts[0].text).requires_coaching }}",
+              "type": "boolean"
+            },
+            {
+              "id": "o10",
+              "name": "qa_evaluation.scores",
+              "value": "={{ JSON.parse($('QA Evaluator').first().json.content.parts[0].text).scores }}",
+              "type": "object"
+            },
+            {
+              "id": "o11",
+              "name": "qa_evaluation.coaching_flags",
+              "value": "={{ JSON.parse($('QA Evaluator').first().json.content.parts[0].text).coaching_flags }}",
+              "type": "object"
+            },
+            {
+              "id": "o12",
+              "name": "qa_evaluation.strengths",
+              "value": "={{ JSON.parse($('QA Evaluator').first().json.content.parts[0].text).strengths }}",
+              "type": "object"
+            },
+            {
+              "id": "o13",
+              "name": "qa_evaluation.call_summary",
+              "value": "={{ JSON.parse($('QA Evaluator').first().json.content.parts[0].text).call_summary }}",
+              "type": "string"
+            },
+            {
+              "id": "o14",
+              "name": "compliance.compliance_score",
+              "value": "={{ JSON.parse($('Compliance Checker').first().json.content.parts[0].text).compliance_score }}",
+              "type": "number"
+            },
+            {
+              "id": "o15",
+              "name": "compliance.auto_fail",
+              "value": "={{ JSON.parse($('Compliance Checker').first().json.content.parts[0].text).auto_fail }}",
+              "type": "boolean"
+            },
+            {
+              "id": "o16",
+              "name": "compliance.compliance_flags",
+              "value": "={{ JSON.parse($('Compliance Checker').first().json.content.parts[0].text).compliance_flags }}",
+              "type": "object"
+            },
+            {
+              "id": "o17",
+              "name": "pipeline_status",
+              "value": "={{ JSON.parse($('Compliance Checker').first().json.content.parts[0].text).auto_fail ? 'AUTO_FAIL' : JSON.parse($('QA Evaluator').first().json.content.parts[0].text).requires_coaching ? 'COACHING_REQUIRED' : 'PASSED' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -640,
+        240
+      ],
+      "id": "b5ed2120-5fe6-4260-a55f-de2bd5262b23",
+      "name": "Normalize Output"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.pipeline_status }}",
+                    "rightValue": "AUTO_FAIL",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.pipeline_status }}",
+                    "rightValue": "COACHING_REQUIRED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "r3",
+                    "leftValue": "={{ $json.pipeline_status }}",
+                    "rightValue": "PASSED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -320,
+        240
+      ],
+      "id": "2e64a424-d036-4a92-b519-8433eef7161b",
+      "name": "Outcome Router"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/YOUR_SLACK_WEBHOOK",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "=:rotating_light: *AUTO-FAIL: Immediate Review Required*\n*Call ID:* {{ $json.metadata.call_id }}\n*Agent:* {{ $json.metadata.agent_id }}\n*Queue:* {{ $json.metadata.queue }}\n*QA Score:* {{ $json.qa_evaluation.overall_score }}/10\n*Compliance Score:* {{ $json.compliance.compliance_score }}/10\n*Flags:* {{ JSON.stringify($json.compliance.compliance_flags) }}\n*Summary:* {{ $json.qa_evaluation.call_summary }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "894ccd07-ef62-44fb-93d0-07f6179e72af",
+      "name": "Slack Alert: Auto-Fail"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/YOUR_SLACK_WEBHOOK",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "=:coach: *Coaching Required*\n*Call ID:* {{ $json.metadata.call_id }}\n*Agent:* {{ $json.metadata.agent_id }}\n*QA Score:* {{ $json.qa_evaluation.overall_score }}/10\n*Call Type:* {{ $json.classification.call_type }} | *Sentiment:* {{ $json.classification.sentiment }}\n*Top Coaching Flags:* {{ $json.qa_evaluation.coaching_flags.map(f => f.dimension + ' (' + f.score + '/10): ' + f.coaching_note).join('\\n') }}\n*Strengths:* {{ $json.qa_evaluation.strengths.join(', ') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        240
+      ],
+      "id": "4da2fefb-0b6a-4999-a430-669946c988ad",
+      "name": "Slack Alert: Coaching"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "QA Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "call_id": "={{ $json.metadata.call_id }}",
+            "agent_id": "={{ $json.metadata.agent_id }}",
+            "queue": "={{ $json.metadata.queue }}",
+            "call_type": "={{ $json.classification.call_type }}",
+            "sentiment": "={{ $json.classification.sentiment }}",
+            "escalation_risk": "={{ $json.classification.escalation_risk }}",
+            "qa_score": "={{ $json.qa_evaluation.overall_score }}",
+            "compliance_score": "={{ $json.compliance.compliance_score }}",
+            "pipeline_status": "={{ $json.pipeline_status }}",
+            "requires_coaching": "={{ $json.qa_evaluation.requires_coaching }}",
+            "call_summary": "={{ $json.qa_evaluation.call_summary }}",
+            "processed_at": "={{ $json.metadata.processed_at }}"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        0,
+        480
+      ],
+      "id": "e8ce9425-a010-46a4-a361-10036ff707f9",
+      "name": "Log to Google Sheets"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "rej1",
+              "name": "rejection.call_id",
+              "value": "={{ $('Normalize Input').first().json.call_id }}",
+              "type": "string"
+            },
+            {
+              "id": "rej2",
+              "name": "rejection.reason",
+              "value": "Low confidence classification — manual review required",
+              "type": "string"
+            },
+            {
+              "id": "rej3",
+              "name": "rejection.status",
+              "value": "REJECTED",
+              "type": "string"
+            },
+            {
+              "id": "rej4",
+              "name": "rejection.timestamp",
+              "value": "={{ $now }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1440,
+        480
+      ],
+      "id": "e15e4301-c1dc-44cf-a1d8-61eac73a5f9d",
+      "name": "Rejection Handler"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ingest Call Transcript (Webhook)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Call Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Classifier": {
+      "main": [
+        [
+          {
+            "node": "Confidence Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confidence Gate": {
+      "main": [
+        [
+          {
+            "node": "QA Evaluator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Compliance Checker",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejection Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QA Evaluator": {
+      "main": [
+        [
+          {
+            "node": "Normalize Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compliance Checker": {
+      "main": [
+        [
+          {
+            "node": "Normalize Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Output": {
+      "main": [
+        [
+          {
+            "node": "Outcome Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outcome Router": {
+      "main": [
+        [
+          {
+            "node": "Slack Alert: Auto-Fail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack Alert: Coaching",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Alert: Auto-Fail": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Alert: Coaching": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "03ee5e9f-2055-4fd0-bb3c-162eb1f2d077",
+  "meta": {
+    "instanceId": "ebd38d9da15f2b08a33de9f9bdb6b52d9afb10d0175323673eae95c80b651ec9"
+  },
+  "id": "IDOAxSb0w0APNSvF",
+  "tags": []
+}
