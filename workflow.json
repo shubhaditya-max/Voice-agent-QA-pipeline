@@ -17,7 +17,8 @@
         "httpMethod": "POST",
         "path": "voice-qa-webhook",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {},
+        "authentication": "headerAuth"
       },
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -302,7 +303,7 @@
             {
               "id": "o15",
               "name": "compliance.auto_fail",
-              "value": "={{ JSON.parse($('Compliance Checker').first().json.content.parts[0].text).auto_fail }}",
+              "value": "={{ $('Validate Decision').first().json.auto_fail }}",
               "type": "boolean"
             },
             {
@@ -314,7 +315,7 @@
             {
               "id": "o17",
               "name": "pipeline_status",
-              "value": "={{ JSON.parse($('Compliance Checker').first().json.content.parts[0].text).auto_fail ? 'AUTO_FAIL' : JSON.parse($('QA Evaluator').first().json.content.parts[0].text).requires_coaching ? 'COACHING_REQUIRED' : 'PASSED' }}",
+              "value": "={{ $('Validate Decision').first().json.auto_fail ? 'AUTO_FAIL' : JSON.parse($('QA Evaluator').first().json.content.parts[0].text).requires_coaching ? 'COACHING_REQUIRED' : 'PASSED' }}",
               "type": "string"
             }
           ]
@@ -477,18 +478,18 @@
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
-            "call_id": "={{ $json.metadata.call_id }}",
-            "agent_id": "={{ $json.metadata.agent_id }}",
-            "queue": "={{ $json.metadata.queue }}",
-            "call_type": "={{ $json.classification.call_type }}",
-            "sentiment": "={{ $json.classification.sentiment }}",
-            "escalation_risk": "={{ $json.classification.escalation_risk }}",
-            "qa_score": "={{ $json.qa_evaluation.overall_score }}",
-            "compliance_score": "={{ $json.compliance.compliance_score }}",
-            "pipeline_status": "={{ $json.pipeline_status }}",
-            "requires_coaching": "={{ $json.qa_evaluation.requires_coaching }}",
-            "call_summary": "={{ $json.qa_evaluation.call_summary }}",
-            "processed_at": "={{ $json.metadata.processed_at }}"
+            "call_id": "={{ $('Normalize Output').first().json.metadata.call_id }}",
+            "agent_id": "={{ $('Normalize Output').first().json.metadata.agent_id }}",
+            "queue": "={{ $('Normalize Output').first().json.metadata.queue }}",
+            "call_type": "={{ $('Normalize Output').first().json.classification.call_type }}",
+            "sentiment": "={{ $('Normalize Output').first().json.classification.sentiment }}",
+            "escalation_risk": "={{ $('Normalize Output').first().json.classification.escalation_risk }}",
+            "qa_score": "={{ $('Normalize Output').first().json.qa_evaluation.overall_score }}",
+            "compliance_score": "={{ $('Normalize Output').first().json.compliance.compliance_score }}",
+            "pipeline_status": "={{ $('Normalize Output').first().json.pipeline_status }}",
+            "requires_coaching": "={{ $('Normalize Output').first().json.qa_evaluation.requires_coaching }}",
+            "call_summary": "={{ $('Normalize Output').first().json.qa_evaluation.call_summary }}",
+            "processed_at": "={{ $('Normalize Output').first().json.metadata.processed_at }}"
           }
         },
         "options": {}
@@ -542,6 +543,47 @@
       ],
       "id": "e15e4301-c1dc-44cf-a1d8-61eac73a5f9d",
       "name": "Rejection Handler"
+    },
+    {
+      "name": "Validate Decision",
+      "id": "validate-decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -850,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const qa = JSON.parse($('QA Evaluator').first().json.content.parts[0].text);\nconst c = JSON.parse($('Compliance Checker').first().json.content.parts[0].text);\nif (typeof c.pii_exposed !== 'boolean' || !Array.isArray(c.compliance_flags) ||\n    c.compliance_flags.some(f => !f || !['LOW','MEDIUM','HIGH'].includes(f.severity)) ||\n    typeof qa.requires_coaching !== 'boolean' || !Number.isFinite(qa.overall_score) ||\n    qa.overall_score < 0 || qa.overall_score > 10 || !Number.isFinite(c.compliance_score) ||\n    c.compliance_score < 0 || c.compliance_score > 10) throw new Error('Invalid evaluation output; manual review required');\nreturn [{json: {auto_fail: c.pii_exposed || c.compliance_flags.some(f => f.severity === 'HIGH')}}];"
+      }
+    },
+    {
+      "name": "Respond to Webhook",
+      "id": "respond-webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        300,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: \"processed\" } }}",
+        "options": {}
+      }
+    },
+    {
+      "name": "Validate Input",
+      "id": "validate-input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2200,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body; if (!body || typeof body.transcript !== 'string' || !body.transcript.trim() || body.transcript.length > 30000) throw new Error('A transcript of 1 to 30000 characters is required'); return $input.all();"
+      }
     }
   ],
   "pinData": {},
@@ -561,7 +603,7 @@
       "main": [
         [
           {
-            "node": "Normalize Input",
+            "node": "Validate Input",
             "type": "main",
             "index": 0
           }
@@ -597,11 +639,6 @@
             "node": "QA Evaluator",
             "type": "main",
             "index": 0
-          },
-          {
-            "node": "Compliance Checker",
-            "type": "main",
-            "index": 0
           }
         ],
         [
@@ -617,7 +654,7 @@
       "main": [
         [
           {
-            "node": "Normalize Output",
+            "node": "Compliance Checker",
             "type": "main",
             "index": 0
           }
@@ -628,7 +665,7 @@
       "main": [
         [
           {
-            "node": "Normalize Output",
+            "node": "Validate Decision",
             "type": "main",
             "index": 0
           }
@@ -692,6 +729,50 @@
           }
         ]
       ]
+    },
+    "Validate Decision": {
+      "main": [
+        [
+          {
+            "node": "Normalize Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rejection Handler": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -699,10 +780,5 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "03ee5e9f-2055-4fd0-bb3c-162eb1f2d077",
-  "meta": {
-    "instanceId": "ebd38d9da15f2b08a33de9f9bdb6b52d9afb10d0175323673eae95c80b651ec9"
-  },
-  "id": "IDOAxSb0w0APNSvF",
   "tags": []
 }

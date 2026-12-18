@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');
+const w=require('./workflow.json');
+const code=w.nodes.find(n=>n.name==='Validate Decision').parameters.jsCode;
+const evaluate=(c,qa={overall_score:8,requires_coaching:false})=>new Function('$',code)(name=>({first:()=>({json:{content:{parts:[{text:JSON.stringify(name==='QA Evaluator'?qa:c)}]}}})}))[0].json.auto_fail;
+assert.equal(evaluate({pii_exposed:false,compliance_flags:[],compliance_score:8}),false);
+assert.equal(evaluate({pii_exposed:true,compliance_flags:[],compliance_score:3}),true);
+assert.equal(evaluate({pii_exposed:false,compliance_flags:[{severity:'HIGH'}],compliance_score:3}),true);
+assert.throws(()=>evaluate({pii_exposed:'false',compliance_flags:[],compliance_score:8}));
+const names=new Set(w.nodes.map(n=>n.name));
+for(const outputs of Object.values(w.connections))for(const group of outputs.main)for(const e of group)assert.ok(names.has(e.node));
+console.log('Decision cases and graph references passed; n8n integration testing still required.');
